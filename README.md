@@ -1,6 +1,7 @@
 <p align="center">
-  <img src="docs/images/hero.png" alt="CubeSat LoRa: IMU telemetry over a 433 MHz LoRa link, shown live in 3D" width="100%">
+  <img src="docs/images/model.jpg" alt="The CubeSat model used by the ground screen, shown in three attitudes" width="100%">
 </p>
+<p align="center"><sub>The 3D model from this repository in three attitudes. The ground screen turns it live with the quaternion coming over the radio.</sub></p>
 
 <p align="center">
   <img alt="LoRa 433 MHz" src="https://img.shields.io/badge/LoRa-433%20MHz-222222?style=flat-square">
@@ -22,6 +23,8 @@ Before a CubeSat flies, the team has to trust the path from sensor to ground scr
 
 ## How it works
 
+<img src="docs/images/hero.png" alt="CubeSat LoRa: IMU telemetry over a 433 MHz LoRa link, shown live in 3D" width="100%">
+
 ![NGIMU and BMP280 into a Pico 2 W, over LoRa to an Arduino R4, then to a Processing UI. Diagram by the author.](docs/images/architecture.png)
 
 1. **Sense.** An x-io NGIMU streams Euler angles and quaternions over UART at 115200 baud. A BMP280 adds temperature and pressure over I²C.
@@ -34,6 +37,17 @@ Before a CubeSat flies, the team has to trust the path from sensor to ground scr
 
 **One small packet.** Nine floats and a status byte, sent as a raw C struct.
 
+| Bytes | Field | Unit |
+|---|---|---|
+| 0 to 11 | roll, pitch, yaw | degrees |
+| 12 to 27 | quaternion w, x, y, z | |
+| 28 to 31 | temperature | °C |
+| 32 to 35 | pressure | Pa |
+| 36 | status: b0 NGIMU healthy, b1 BMP280 healthy | flags |
+| 37 to 39 | padding added by the compiler | |
+
+Both Euler angles and the quaternion travel in the packet. Euler angles are easy to read on a graph, but they break down when pitch nears 90 degrees. The quaternion does not, so the 3D model should follow it.
+
 ![Packet layout: nine 4 byte floats, one status byte, three bytes of padding. Diagram by the author.](docs/images/packet.png)
 
 Sending the struct directly keeps the code short, and it works here because both ends are 32 bit little endian ARM chips with the same alignment. Moving the receiver to a different architecture would need an explicit, packed format.
@@ -44,9 +58,21 @@ Sending the struct directly keeps the code short, and it works here because both
 
 SF7 uses about 21 ms, so the link has room to spare. Higher spreading factors would add range but cannot keep up with 20 Hz: SF9 already needs about 67 ms per packet. Longer range would mean a lower packet rate.
 
-**Status you can see.** Green LED: heartbeat at 2 Hz. Yellow LED: short blink on each transmission. Status bits in every packet: b0 means the NGIMU is healthy, b1 means the BMP280 is.
+**It keeps talking when a sensor dies.** A satellite that goes silent tells you nothing. If the IMU sends no data for one second, the transmitter drops from 20 to 5 packets per second, repeats the last known attitude and clears status bit b0. If the BMP280 is missing at boot, its fields are sent as NaN.
 
-**Ground UI controls.** Mouse to rotate, scroll to zoom, and keys to toggle panels: `q` quaternion or Euler mode, `e` Euler graph, `u` quaternion graph, `t` temperature, `p` pressure, `a` attitude indicator, `g` grid, `d` debug, `r` reset camera, `s` screenshot.
+**Status you can see.** The two LEDs tell you the state without a laptop:
+
+| Green | Yellow | Meaning |
+|---|---|---|
+| solid | off | booting |
+| 2 Hz blink | short blink per packet | everything works |
+| 2 Hz blink | solid | no data from the NGIMU |
+| 2 Hz blink | slow blink | BMP280 not found |
+| off | solid | LoRa failed to start, firmware stopped |
+
+**The receiver watches the link.** It adds the time since the last packet, RSSI and SNR to every line, warns when a gap passes 100 ms, and prints packet count and rate every 10 seconds.
+
+**Ground UI controls.** The screen keeps the last 1,000 samples and graphs the latest 100. Mouse to rotate, scroll to zoom, and keys to toggle panels: `q` quaternion or Euler mode, `e` Euler graph, `u` quaternion graph, `t` temperature, `p` pressure, `a` attitude indicator, `g` grid, `d` debug, `r` reset camera, `s` screenshot.
 
 ## Quickstart
 
@@ -67,13 +93,14 @@ IMU_UI/                     Processing 3D visualiser, CubeSat .obj model
 
 ## Limitations and next steps
 
+- **The two sketches are out of step.** The transmitter packet gained a status byte and is now 40 bytes. The receiver still declares the older 36 byte struct, so it answers `Wrong packet size: 40 (expected: 36)` and drops the data. Add `uint8_t status;` after `pressurePa` in `R4-LoRa-Receiver.ino` before uploading.
 - No checksum or sequence number in the packet, and the LoRa payload CRC is not enabled (`LoRa.enableCrc()` is a one line fix). Corrupted packets can reach the UI, and lost ones only show up in `TimeDiff`.
 - Raw struct transfer ties both ends to the same architecture.
 - Bench and short range tests only. A link budget for orbit distances would need a different radio setup and a much lower data rate.
 
 ## Credits
 
-Built by Teerathap Yaisungnoen. NGIMU decoding uses x-io Technologies' OSC99 library.
+Built by Teerathap Yaisungnoen. The material names in the CubeSat model start with `ICECube`, which suggests it comes from NASA's IceCube CubeSat model. NGIMU decoding uses x-io Technologies' OSC99 library.
 
 ## License
 
